@@ -26,6 +26,8 @@
   // Registrar abbreviations for buildings that elsewhere appear spelled out.
   const ALIAS = { LATHRO: "Lathrop", DINK: "Dinkelspiel Auditorium", EDWRDS: "E.D. Stone Edwards Bldg", Packrd: "Packard", Memaud: "Memorial Auditorium" };
   const SOON = 30; // minutes: a room free for less than this is shown as "class soon"
+  // The stretch of day a room's timeline covers: buildings open around 8, classes end by 10 pm.
+  const DAY_FROM = 8 * 60, DAY_TO = 22 * 60;
 
   // Room and building names in reading order, numbers as numbers: "Building 20" before
   // "Building 160", "Gates B3" before "Gates B12", "120-59" before "120-101". Plain
@@ -115,6 +117,44 @@
     return out;
   }
 
+  /** One room's whole day at `date`, as alternating free and booked stretches from
+   *  DAY_FROM to DAY_TO (widened when a class runs outside them):
+   *    [{from:"08:00", to:"10:30", state:"free"}, {from:"10:30", to:"11:50", state:"busy",
+   *      courses:["CS 106A"]}, ...]
+   *  Overlapping or back-to-back bookings merge into one busy stretch listing every course,
+   *  so the list never shows a zero-minute "free" gap between two classes. A no-class day
+   *  or a day with nothing booked is one free stretch. [] for a name that is no room. */
+  function roomDay(meetings, room, date, noClass) {
+    const list = todaysMeetings(meetings.filter((m) => m.room === room), campusNow(date), noClass).get(room);
+    if (!list) return [];
+    const busy = [];
+    for (const x of list) {
+      const last = busy[busy.length - 1];
+      if (last && x.s <= last.e) {
+        last.e = Math.max(last.e, x.e);
+        if (!last.courses.includes(x.course)) last.courses.push(x.course);
+      } else busy.push({ s: x.s, e: x.e, courses: [x.course] });
+    }
+    const out = [];
+    let t = DAY_FROM; // a class before 8 opens the day itself: b.s > t is false, so no free stretch
+    for (const b of busy) {
+      if (b.s > t) out.push({ from: fromMin(t), to: fromMin(b.s), state: "free" });
+      out.push({ from: fromMin(b.s), to: fromMin(b.e), state: "busy", courses: b.courses });
+      t = b.e;
+    }
+    const end = Math.max(DAY_TO, t);
+    if (end > t) out.push({ from: fromMin(t), to: fromMin(end), state: "free" });
+    return out;
+  }
+
+  /** Minutes a status() row stays free from `date`: up to its next class, or to midnight
+   *  when nothing else is booked today. 0 for a busy row. */
+  function freeMinutes(row, date) {
+    if (row.state === "busy") return 0;
+    const end = row.until === null ? 24 * 60 : toMin(row.until);
+    return Math.max(0, end - campusNow(date).min);
+  }
+
   /** True once the campus date is past the last date any meeting runs: the data is for a
    *  finished term, and "free" would be a guess. 94% of Autumn meetings end 2026-12-04, so
    *  the latest end stands in for the end of classes. */
@@ -180,7 +220,7 @@
     return `until ${h}${m ? ":" + String(m).padStart(2, "0") : ""} ${ap}`;
   }
 
-  const api = { byName, status, pickTerm, allMeetings, termOver, noClassDay, campusNow, isRoom, building, untilLabel, SOON };
+  const api = { byName, status, roomDay, freeMinutes, pickTerm, allMeetings, termOver, noClassDay, campusNow, isRoom, building, untilLabel, SOON };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RoomsLogic = api;
 })(typeof self !== "undefined" ? self : this);
